@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Random Chat Test</title>
+    <style>
+        body { font-family: sans-serif; max-width: 600px; margin: 2rem auto; text-align: center; }
+        #status { font-weight: bold; margin-bottom: 1rem; padding: 10px; background: #f0f0f0; }
+        #chat-box { height: 300px; border: 1px solid #ccc; overflow-y: scroll; margin-bottom: 1rem; padding: 10px; text-align: left; background: #fff; }
+        .msg { margin: 5px 0; }
+        .msg.me { color: blue; text-align: right; }
+        .msg.stranger { color: red; }
+        #controls { display: flex; gap: 10px; justify-content: center; }
+        input { flex-grow: 1; padding: 10px; }
+        button { padding: 10px 20px; cursor: pointer; }
+        #btn-next { background: #333; color: white; }
+    </style>
+</head>
+<body>
+
+    <h2>Random Chat Tester</h2>
+    
+    <p>My User ID: <b id="my-id">...</b></p>
+    
+    <div id="status">Status: Disconnected</div>
+
+    <div id="chat-box"></div>
+
+    <div id="controls">
+        <input type="text" id="msg-input" placeholder="Type a message..." disabled>
+        <button id="btn-send" disabled>Send</button>
+        <button id="btn-next">Start / Next</button>
+    </div>
+
+    <script>
+        // 1. GENERATE A RANDOM USER ID FOR THIS TAB
+        const myUserID = "user_" + Math.floor(Math.random() * 10000);
+        document.getElementById('my-id').innerText = myUserID;
+
+        // GLOBAL VARIABLES
+        let socket = null;
+        let pollInterval = null;
+        let currentRoomID = null;
+        
+        const statusDiv = document.getElementById('status');
+        const chatBox = document.getElementById('chat-box');
+        const msgInput = document.getElementById('msg-input');
+        const btnSend = document.getElementById('btn-send');
+        const btnNext = document.getElementById('btn-next');
+
+        // ============================================
+        // CORE FUNCTIONS
+        // ============================================
+
+        // A. THE "START / NEXT" BUTTON
+        btnNext.onclick = async () => {
+            // 1. Reset UI & Disconnect old socket
+            if (socket) socket.close();
+            if (pollInterval) clearInterval(pollInterval);
+            
+            chatBox.innerHTML = ''; // Clear chat
+            statusDiv.innerText = "Status: Searching for partner...";
+            statusDiv.style.background = "#fff3cd"; // Yellow
+            
+            // 2. Call API to find match
+            try {
+                const res = await fetch(`http://localhost:3000/find-match/${myUserID}`);
+                const data = await res.json();
+
+                if (data.status === "matched") {
+                    // Match found immediately!
+                    connectToRoom(data.roomID);
+                } else if (data.status === "waiting") {
+                    // No match yet, start polling
+                    statusDiv.innerText = "Status: Waiting in queue...";
+                    startPolling();
+                }
+            } catch (err) {
+                console.error(err);
+                statusDiv.innerText = "Error: Is server running?";
+            }
+        };
+
+        // B. POLLING (WAITING LOGIC)
+        function startPolling() {
+            pollInterval = setInterval(async () => {
+                const res = await fetch(`http://localhost:3000/status/${myUserID}`);
+                const data = await res.json();
+
+                if (data.status === "matched") {
+                    clearInterval(pollInterval); // Stop asking
+                    connectToRoom(data.roomID);
+                }
+            }, 2000); // Ask every 2 seconds
+        }
+
+        // C. CONNECT TO WEBSOCKET (ACTIVE CHAT)
+        function connectToRoom(roomID) {
+            currentRoomID = roomID;
+            statusDiv.innerText = `Status: Connected to Room (${roomID})`;
+            statusDiv.style.background = "#d4edda"; // Green
+
+            // REGISTER ROOM VIA HTTP FIRST (As per your backend logic)
+            fetch(`http://localhost:3000/room/${roomID}/${myUserID}`)
+                .then(() => {
+                    // NOW CONNECT SOCKET
+                    socket = new WebSocket(`ws://localhost:3000?roomID=${roomID}&userID=${myUserID}`);
+
+                    socket.onopen = () => {
+                        console.log("WS Connected");
+                        enableChat(true);
+                        addMessage("System", "You are connected! Say hi.");
+                    };
+
+                    socket.onmessage = (event) => {
+                        const data = JSON.parse(event.data);
+                        if (data.error) {
+                            alert(data.error); // "Already connected"
+                            socket.close();
+                        } else {
+                            addMessage("Stranger", data.text);
+                        }
+                    };
+
+                    socket.onclose = () => {
+                        enableChat(false);
+                        statusDiv.innerText = "Status: Stranger disconnected.";
+                        statusDiv.style.background = "#f8d7da"; // Red
+                    };
+                });
+        }
+
+        // ============================================
+        // CHAT UI HELPERS
+        // ============================================
+
+        btnSend.onclick = () => {
+            const text = msgInput.value;
+            if (text && socket) {
+                socket.send(text);
+                addMessage("Me", text);
+                msgInput.value = '';
+            }
+        };
+
+        function addMessage(sender, text) {
+            const div = document.createElement('div');
+            div.className = "msg " + (sender === "Me" ? "me" : "stranger");
+            div.innerText = `${sender}: ${text}`;
+            chatBox.appendChild(div);
+            chatBox.scrollTop = chatBox.scrollHeight;
+        }
+
+        function enableChat(enabled) {
+            msgInput.disabled = !enabled;
+            btnSend.disabled = !enabled;
+        }
+
+    </script>
+</body>
+</html>

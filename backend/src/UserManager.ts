@@ -56,7 +56,7 @@ export class UserManager {
         
         const room = this.rooms.get(roomId);
         if (!room) {
-            console.error("Rom rom not found");
+            console.error("Room rom not found");
             return;
         }
         
